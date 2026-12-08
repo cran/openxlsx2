@@ -142,7 +142,7 @@ validate_color <- function(
   }
 
   ## create a total size of 8 in ARGB format
-  color <- stringi::stri_pad_left(str = color, width = 8, pad = "F")
+  color <- stri_pad_left(str = color, width = 8, pad = "F")
 
   if (!all(grepl("^[A-F0-9]{8}$", color))) {
     if (is.null(msg)) msg <- sprintf("`%s` ['%s'] is not a valid color", sx, color)
@@ -181,9 +181,11 @@ write_comment_xml <- function(comment_list, file_name) {
   xml <- '<comments xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" mc:Ignorable="xr" xmlns:xr="http://schemas.microsoft.com/office/spreadsheetml/2014/revision" xmlns:xdr="http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing">'
   xml <- c(xml, paste0("<authors>", paste(sprintf("<author>%s</author>", authors), collapse = ""), "</authors><commentList>"))
 
+  comments_xml <- vector("list", length(comment_list))
+
   for (i in seq_along(comment_list)) {
-    authorInd <- which(authors == comment_list[[i]]$author) - 1L
-    xml <- c(xml, sprintf('<comment ref="%s" authorId="%s"><text>', comment_list[[i]]$ref, authorInd)) #  shapeId="0"
+    authorInd <- match(comment_list[[i]]$author, authors) - 1L
+    cmt <- sprintf('<comment ref="%s" authorId="%s"><text>', comment_list[[i]]$ref, authorInd) #  shapeId="0"
 
     ## Comment can have optional authors. Style and text is mandatory
     for (j in seq_along(comment_list[[i]]$comment)) {
@@ -201,18 +203,18 @@ write_comment_xml <- function(comment_list, file_name) {
         is_fmt_txt <- all(xml_node_name(comment) == "r") || isFALSE(comment_list[[i]]$style[[j]])
 
       if (is_fmt_txt) {
-        xml <- c(xml, comment)
+        cmt <- c(cmt, comment)
       } else {
-        xml <- c(xml, sprintf('<r>%s%s</r>',
+        cmt <- c(cmt, sprintf('<r>%s%s</r>',
                               comment_list[[i]]$style[[j]],
                               comment))
       }
     }
 
-    xml <- c(xml, "</text></comment>")
+    comments_xml[[i]] <- c(cmt, "</text></comment>")
   }
 
-  write_file(body = paste(xml, collapse = ""), tail = "</commentList></comments>", fl = file_name)
+  write_file(body = paste(c(xml, unlist(comments_xml)), collapse = ""), tail = "</commentList></comments>", fl = file_name)
 
   NULL
 }
@@ -237,20 +239,20 @@ amp_split <- function(x) {
   # Extract each component if present and remove &amp;[LCR]
   if (grepl("&amp;L", x)) {
     has[1] <- 1
-    res[1] <- stringi::stri_extract_first_regex(x, "&amp;L[\\s\\S]*?(?=&amp;C|&amp;R|$)")
+    res[1] <- stri_extract_first_regex(x, "&amp;L[\\s\\S]*?(?=&amp;C|&amp;R|$)")
   }
   if (grepl("&amp;C", x)) {
     has[2] <- 1
-    res[2] <- stringi::stri_extract_first_regex(x, "&amp;C[\\s\\S]*?(?=&amp;R|$)")
+    res[2] <- stri_extract_first_regex(x, "&amp;C[\\s\\S]*?(?=&amp;R|$)")
   }
   if (grepl("&amp;R", x)) {
     has[3] <- 1
-    res[3] <- stringi::stri_extract_first_regex(x, "&amp;R[\\s\\S]*?$")
+    res[3] <- stri_extract_first_regex(x, "&amp;R[\\s\\S]*?$")
   }
 
   if (sum(has) == 0) return(character(0))
 
-  res <- stringi::stri_replace_all_regex(res, "&amp;[LCR]", "")
+  res <- stri_replace_all_regex(res, "&amp;[LCR]", "")
 
   # return the string vector
   unname(res)
@@ -955,13 +957,13 @@ solve_merge <- function(have, want) {
 
   # all columns are overlapped onesided
   if (fullsided(cols_overlap) && onesided(rows_overlap)) {
-    pieces[[1]] <- got[!rows_overlap, drop = FALSE]
+    pieces[[1]] <- got[!rows_overlap, , drop = FALSE]
   }
 
   # all columns are overlapped twosided
   if (fullsided(cols_overlap) && twosided(rows_overlap)) {
-    pieces[[1]] <- got[top_half(rows_overlap), drop = FALSE]
-    pieces[[2]] <- got[bottom_half(rows_overlap), drop = FALSE]
+    pieces[[1]] <- got[top_half(rows_overlap), , drop = FALSE]
+    pieces[[2]] <- got[bottom_half(rows_overlap), , drop = FALSE]
   }
 
   # all rows are overlapped onesided
@@ -1281,7 +1283,7 @@ known_subtotal_funs <- function(x, total, table, row_names = FALSE) {
 
     for (i in seq_len(ncol_x)) {
 
-      if (any(names(total)[i] == "") && (ttl[i] %in% builtinIds || ttl[i] %in% builtins)) {
+      if ((is.null(names(total)) || names(total)[i] == "") && (ttl[i] %in% builtinIds || ttl[i] %in% builtins)) {
         if (ttl[i] == "101" || ttl[i] == "average") {
           fml[i] <- paste0("SUBTOTAL(", 101, ",", table, "[", nms_x[i], "])")
           atr[i] <- "average"

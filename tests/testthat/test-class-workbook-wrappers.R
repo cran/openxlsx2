@@ -874,6 +874,32 @@ test_that("wb_add_mschart() is a wrapper", {
 
 })
 
+test_that("wb_add_mschart() writes chartEx charts", {
+
+  skip_if_not_installed("mschart")
+  skip_if_not("ms_waterfallchart" %in% getNamespaceExports("mschart"))
+
+  df <- data.frame(x = c("A", "B", "C", "D"), y = c(10, -3, 5, 12))
+  waterfall <- mschart::ms_waterfallchart(df, x = "x", y = "y")
+
+  wb <- wb_workbook()$
+    add_worksheet("s1")$
+    add_mschart(dims = "D2:K18", graph = waterfall)
+
+  expect_equal(NROW(wb$charts), 1L)
+  expect_true(nzchar(wb$charts$chartEx[[1]]))
+  expect_true(nzchar(wb$charts$colors[[1]]))
+  expect_true(nzchar(wb$charts$style[[1]]))
+  expect_false(grepl("externalData", wb$charts$chartEx[[1]], fixed = TRUE))
+  expect_equal(wb_to_df(wb)$x, df$x)
+
+  tmp <- temp_xlsx()
+  on.exit(unlink(tmp), add = TRUE)
+  wb$save(tmp)
+  expect_equal(NROW(wb_load(tmp)$charts), 1L)
+
+})
+
 # wb_add_ignore_error() ---------------------------------------------------
 
 test_that("add_ignore_error is a wrapper", {
@@ -902,4 +928,34 @@ test_that("table names and named regions must be unique", {
     wb$add_data_table(1, x = head(iris), table_name = "iris"),
     "named region with name 'iris' already exists"
   )
+})
+
+test_that("wrappers require a workbook", {
+  exp <- "wb must be class wbWorkbook or R6"
+  expect_error(wb_remove_slicer("a"), exp)
+  expect_error(wb_remove_timeline("a"), exp)
+  expect_error(wb_remove_hyperlink("a"), exp)
+  expect_error(wb_get_base_colors("a"), exp)
+  expect_error(wb_get_bookview("a"), exp)
+  expect_error(wb_get_properties("a"), exp)
+  expect_error(wb_remove_conditional_formatting("a"), exp)
+  expect_error(wb_add_form_control("a"), exp)
+})
+
+test_that("removing column widths works", {
+  wb <- wb_workbook()$
+    add_worksheet()$
+    set_col_widths(cols = 1:4, widths = c(10, 11, 12, 13))
+
+  wb$remove_col_widths(cols = "B")
+  exp <- c(
+    '<col min="1" max="1" bestFit="1" customWidth="1" hidden="false" width="10.711"/>',
+    '<col min="3" max="3" bestFit="1" customWidth="1" hidden="false" width="12.711"/>',
+    '<col min="4" max="4" bestFit="1" customWidth="1" hidden="false" width="13.711"/>'
+  )
+  got <- wb$worksheets[[1]]$cols_attr
+  expect_equal(got, exp)
+
+  wb$remove_col_widths(cols = c(1, 3, 4))
+  expect_equal(wb$worksheets[[1]]$cols_attr, character())
 })

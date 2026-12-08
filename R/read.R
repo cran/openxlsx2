@@ -456,12 +456,8 @@ wb_to_df <- function(
       z  <- z[sel, , drop = FALSE]
       tt <- tt[sel, , drop = FALSE]
     } else {
-      keep_rows <- as.character(start_row)
-      z  <- z[keep_rows, , drop = FALSE]
-      tt <- tt[keep_rows, , drop = FALSE]
-
-      rownames(z)  <- as.integer(keep_rows)
-      rownames(tt) <- as.integer(keep_rows)
+      z  <- z[0L, , drop = FALSE]
+      tt <- tt[0L, , drop = FALSE]
     }
   }
 
@@ -486,6 +482,11 @@ wb_to_df <- function(
         z  <- z[sel, , drop = FALSE]
         tt <- tt[sel, , drop = FALSE]
       } else {
+        # with a start_row or start_col nothing is returned behind the data
+        if (!is.null(start_row) || !is.null(start_col)) {
+          keep_rows <- keep_rows[keep_rows %in% rownames(z)]
+        }
+
         z  <- z[keep_rows, , drop = FALSE]
         tt <- tt[keep_rows, , drop = FALSE]
 
@@ -503,16 +504,10 @@ wb_to_df <- function(
   }
 
   if (!is.null(start_col)) {
-    keep_cols <- int2col(seq(col2int(start_col), maxCol))
-
-    if (!all(sel <- keep_cols %in% colnames(z))) {
-      keep_col <- keep_cols[!sel]
-
-      z[keep_col]  <- NA_character_
-      tt[keep_col] <- NA_integer_
-
-      z  <- z[keep_cols]
-      tt <- tt[keep_cols]
+    if (col2int(start_col) <= maxCol) {
+      keep_cols <- int2col(seq(col2int(start_col), maxCol))
+    } else {
+      keep_cols <- character()
     }
 
     sel <- match(keep_cols, colnames(z))
@@ -540,8 +535,8 @@ wb_to_df <- function(
     if (!all(keep_cols %in% colnames(z))) {
       keep_col <- keep_cols[!keep_cols %in% colnames(z)]
 
-      z[keep_col] <- NA_character_
-      tt[keep_col] <- NA_integer_
+      z[keep_col]  <- rep(list(rep_len(NA_character_, nrow(z))), length(keep_col))
+      tt[keep_col] <- rep(list(rep_len(NA_integer_, nrow(tt))), length(keep_col))
     }
 
     sel <- match(keep_cols, colnames(z))
@@ -759,7 +754,7 @@ wb_to_df <- function(
       mc <- unlist(xml_attr(mc, "mergeCell"))
 
       for (i in seq_along(mc)) {
-        filler <- stringi::stri_split_fixed(mc[i], pattern = ":")[[1]][1]
+        filler <- stri_split_fixed(mc[i], pattern = ":")[[1]][1]
 
 
         dms <- dims_to_dataframe(mc[i])
@@ -915,9 +910,12 @@ wb_to_df <- function(
     ## conversion to date fails and a character frame is returned, we return
     ## a character instead of the unix time stamp as character.
     if (detect_dates) {
-      date_conv_c     <- function(...) as.character(date_conv(...))
       datetime_conv_c <- function(...) as.character(datetime_conv(...))
       hms_conv_c      <- function(...) as.character(hms_conv(...))
+
+      # before R 4.3.0 as.character() of a POSIXct picks one format for the
+      # whole vector, so the elements have to be converted one by one
+      datetime_vectorized <- getRversion() >= "4.3.0"
 
       sel <- !is.na(names(types))
       # update only if types is character
@@ -926,13 +924,17 @@ wb_to_df <- function(
       for (chr in chrs) {
         not_na_chr <- !is.na(z[[chr]])
         sel <- tt[[chr]] == 2L & not_na_chr
-        if (length(sel)) {
-          z[[chr]][sel] <- vapply(z[[chr]][sel], date_conv_c, NA_character_)
+        if (any(sel, na.rm = TRUE)) {
+          z[[chr]][sel] <- as.character(date_conv(z[[chr]][sel]))
         }
 
         sel <- tt[[chr]] == 3L & not_na_chr
-        if (length(sel)) {
-          z[[chr]][sel] <- vapply(z[[chr]][sel], datetime_conv_c, NA_character_)
+        if (any(sel, na.rm = TRUE)) {
+          if (datetime_vectorized) {
+            z[[chr]][sel] <- as.character(datetime_conv(z[[chr]][sel]))
+          } else {
+            z[[chr]][sel] <- vapply(z[[chr]][sel], datetime_conv_c, NA_character_)
+          }
         }
 
         sel <- tt[[chr]] == 5L & not_na_chr

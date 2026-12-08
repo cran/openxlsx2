@@ -1533,6 +1533,55 @@ test_that("removing border works", {
   expect_equal(unique(xml_df$borderId), "0")
 })
 
+test_that("add_border() keeps fill, font and numfmt per cell", {
+  wb <- wb_workbook()$add_worksheet()$add_data(x = matrix(1, 6, 4))
+  cols <- c("FFFF0000", "FF00FF00", "FF0000FF")
+  for (r in 2:7) for (cc in 1:4) {
+    d <- paste0(LETTERS[cc], r)
+    wb$add_fill(dims = d, color = wb_color(hex = cols[(r + cc) %% 3 + 1]))
+    if ((r * cc) %% 3 == 0) wb$add_font(dims = d, bold = TRUE)
+    if ((r + cc) %% 4 == 0) wb$add_numfmt(dims = d, numfmt = "0.00")
+  }
+
+  cells <- unlist(dims_to_dataframe("A2:D7", fill = TRUE), use.names = FALSE)
+  get_ids <- function() {
+    xf <- vapply(cells, function(x) get_cell_styles(wb, 1, x), "")
+    rbindlist(xml_attr(xf, "xf"))[c("fillId", "fontId", "numFmtId", "borderId")]
+  }
+
+  exp <- get_ids()
+  wb$add_border(dims = "B3:C6", inner_hgrid = "dashed", inner_vgrid = "dotted")
+  wb$add_border(dims = "A2:D7", update = TRUE, top_border = "thick")
+  got <- get_ids()
+
+  expect_identical(got[1:3], exp[1:3])
+  expect_true(all(got$borderId != "0"))
+})
+
+test_that("add_border() is independent of the random seed", {
+  add_borders <- function() {
+    wb <- wb_workbook()$add_worksheet()$add_data(x = matrix(1, 10, 5))
+    wb$add_border(dims = "A1:C5", diagonal_up = "thin")
+    wb$add_border(dims = "B3:E9", inner_hgrid = "dashed", inner_vgrid = "dotted", update = TRUE)
+    wb$add_border(dims = "D1:D11", left_border = "thick", right_border = NULL,
+                  top_border = NULL, bottom_border = NULL, update = TRUE)
+    list(
+      borders = wb$styles_mgr$styles$borders,
+      xfs     = wb$styles_mgr$styles$cellXfs,
+      cells   = wb$get_cell_style(dims = "A1:E11")
+    )
+  }
+
+  options("openxlsx2_seed" = NULL)
+  exp <- add_borders()
+
+  set.seed(1)
+  options("openxlsx2_seed" = NULL)
+  got <- add_borders()
+
+  expect_identical(got, exp)
+})
+
 test_that("wb_set_col_widths() works", {
   wb <- wb_workbook()$add_worksheet()$
     set_col_widths(cols = 2:7, widths = "auto")
@@ -1743,4 +1792,92 @@ test_that("create_cell_style() rejects empty and NULL values", {
   expect_error(create_cell_style(border_id = character()), "`border_id` must be of length one")
   expect_silent(create_cell_style(num_fmt_id = character()))
 
+})
+
+test_that("style manager getters on a new workbook", {
+  sm <- wb_workbook()$styles_mgr
+
+  expect_equal(sm$get_font()$name, "font-0")
+  expect_equal(sm$get_fill()$name, c("fill-0", "fill-1"))
+  expect_equal(sm$get_border()$name, "border-0")
+  expect_equal(sm$get_xf()$name, "xf-0")
+  expect_equal(sm$get_cellStyle()$name, "Normal")
+  expect_equal(sm$get_cellStyleXf()$name, "xf-0")
+  expect_null(sm$get_dxf())
+})
+
+test_that("style manager next ids on a new workbook", {
+  sm <- wb_workbook()$styles_mgr
+
+  expect_equal(sm$next_font_id(), "1")
+  expect_equal(sm$next_fill_id(), "2")
+  expect_equal(sm$next_border_id(), "1")
+  expect_equal(sm$next_xf_id(), "1")
+  expect_equal(sm$next_cellstyle_id(), "1")
+  expect_equal(sm$next_cellstylexf_id(), "1")
+  expect_equal(sm$next_dxf_id(), "0")
+})
+
+test_that("style manager add checks input length", {
+  sm <- wb_workbook()$styles_mgr
+  expect_error(sm$add("a", c("x", "y")), "style length and name do not match")
+})
+
+test_that("a cell style can be copied from another cell", {
+  wb <- wb_workbook()$
+    add_worksheet()$
+    add_data(x = 1:2, dims = "A1")$
+    add_fill(dims = "A1", color = wb_color("red"))
+
+  wb$set_cell_style(dims = "B1", style = "A1")
+  expect_equal(wb$get_cell_style(dims = "B1"), c(B1 = "1"))
+
+  wb$set_cell_style(dims = data.frame(a = "A2", b = "B2"), style = wb$get_cell_style(dims = "A1"))
+  expect_equal(wb$get_cell_style(dims = c("A2", "B2")), c(A2 = "1", B2 = "1"))
+})
+
+test_that("add_cell_style sets all xf attributes", {
+  wb <- wb_workbook()$
+    add_worksheet()$
+    add_data(x = "a")$
+    add_cell_style(
+      dims = "A1",
+      apply_alignment = TRUE, apply_border = TRUE, apply_fill = TRUE,
+      apply_font = TRUE, apply_number_format = TRUE, apply_protection = TRUE,
+      border_id = 0, fill_id = 1, font_id = 0, hidden = TRUE,
+      horizontal = "center", vertical = "top", indent = 2,
+      justify_last_line = TRUE, locked = FALSE, num_fmt_id = 2,
+      pivot_button = TRUE, quote_prefix = TRUE, reading_order = 1,
+      relative_indent = 1, shrink_to_fit = TRUE, text_rotation = 45,
+      wrap_text = TRUE, xf_id = 0
+    )
+
+  exp <- paste0(
+    '<xf applyAlignment="1" applyBorder="1" applyFill="1" applyFont="1" ',
+    'applyNumberFormat="1" applyProtection="1" borderId="0" fillId="1" fontId="0" ',
+    'numFmtId="2" pivotButton="1" quotePrefix="1" xfId="0">',
+    '<alignment horizontal="center" indent="2" justifyLastLine="1" readingOrder="1" ',
+    'relativeIndent="1" shrinkToFit="1" textRotation="45" vertical="top" wrapText="1"/>',
+    '<protection hidden="1" locked="0"/></xf>'
+  )
+  got <- wb$styles_mgr$styles$cellXfs[length(wb$styles_mgr$styles$cellXfs)]
+  expect_equal(got, exp)
+})
+
+test_that("apply_numfmts works with the general number format and without numFmtId", {
+  for (nf in list(0, NULL)) {
+    wb <- wb_workbook()$add_worksheet("S")$add_data(x = data.frame(x = 1:3, y = 2 * (1:3)))
+    wb$styles_mgr$add(create_font(b = TRUE), "header")
+    args <- list(font_id = wb$styles_mgr$get_font_id("header"))
+    if (!is.null(nf)) args$num_fmt_id <- nf
+    wb$styles_mgr$add(do.call(create_cell_style, args), "header")
+    wb$set_cell_style(style = "header", sheet = "S", dims = "A1:B1")
+
+    exp <- wb_to_df(wb, col_names = FALSE)
+    expect_silent(got <- wb_to_df(wb, col_names = FALSE, apply_numfmts = TRUE))
+    expect_equal(as.character(unlist(got)), as.character(unlist(exp)))
+
+    expect_silent(wb$set_col_widths("S", cols = 1:2, widths = "auto"))
+    expect_match(wb$worksheets[[1]]$cols_attr, "customWidth", fixed = TRUE)
+  }
 })
